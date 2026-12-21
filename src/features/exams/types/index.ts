@@ -9,10 +9,17 @@ export interface Reading extends TestData {
   title: string;
   answer_time: number;
   is_view: boolean;
+  /** When true, render uploaded HTML and submit via existing reading-answers API. */
+  is_html_mode?: boolean;
+  html_file?: string | null;
+  test_type?: string;
   material: {
     id: number;
     title: string;
     listening_id: string;
+    test_type?: string;
+    next_test?: string;
+    next_test_id?: string | number;
   };
   reading_parts: ReadingPart[];
 }
@@ -34,6 +41,17 @@ export interface ReadingPart {
 export interface Listening extends TestData {
   id: number;
   title: string;
+  is_view?: boolean;
+  is_html_mode?: boolean;
+  html_file?: string | null;
+  test_type?: string;
+  material?: {
+    id?: number;
+    title?: string;
+    test_type?: string;
+    next_test?: string;
+    next_test_id?: string | number;
+  };
   listening_parts: ListeningPart[];
 }
 
@@ -57,6 +75,16 @@ export interface Writing extends TestData {
   id: number;
   title: string;
   answer_time: number;
+  is_html_mode?: boolean;
+  html_file?: string | null;
+  test_type?: string;
+  material?: {
+    id?: number;
+    title?: string;
+    test_type?: string;
+    next_test?: string;
+    next_test_id?: string | number;
+  };
   writing_parts: WritingPart[];
 }
 

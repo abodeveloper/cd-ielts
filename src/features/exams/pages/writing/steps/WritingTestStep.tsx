@@ -1,5 +1,6 @@
 import { Tabs } from "@/components/ui/tabs";
 import ContentPanel from "@/features/exams/components/ContentPanel";
+import HtmlModeExamView from "@/features/exams/components/HtmlModeExamView";
 import PartInfo from "@/features/exams/components/PartInfo";
 import TestHeader from "@/features/exams/components/TestHeader";
 import TestNavigation from "@/features/exams/components/TestNavigation";
@@ -7,6 +8,11 @@ import { usePreventPageLeave } from "@/features/exams/hooks/usePreventPageLeave"
 import useTestLogic from "@/features/exams/hooks/useTestLogic";
 import { useWritingForm } from "@/features/exams/hooks/useWritingForm";
 import { WritingPart } from "@/features/exams/types";
+import {
+  buildWritingHtmlPayload,
+  HtmlWritingPartsMap,
+} from "@/features/exams/utils/html-mode";
+import { toastService } from "@/lib/toastService";
 import ErrorMessage from "@/shared/components/atoms/error-message/ErrorMessage";
 import LoadingSpinner from "@/shared/components/atoms/loading-spinner/LoadingSpinner";
 import { TestType } from "@/shared/enums/test-type.enum";
@@ -20,6 +26,7 @@ const WritingTestStep = () => {
 
   const parts: WritingPart[] = get(query, "data.writing_parts", []);
   const answer_time = get(query, "data.answer_time", null);
+  const isHtmlMode = get(query, "data.is_html_mode") === true;
 
   const {
     timeLeft,
@@ -31,7 +38,7 @@ const WritingTestStep = () => {
     handleNext,
     isTestFinished,
   } = useTestLogic<WritingPart>(
-    answer_time,
+    isHtmlMode ? null : answer_time,
     parts,
     form.handleSubmit(onSubmit),
     true, // startTimer
@@ -39,7 +46,7 @@ const WritingTestStep = () => {
   );
 
   // Prevent page leave when test is not finished
-  usePreventPageLeave(!isTestFinished);
+  usePreventPageLeave(!isHtmlMode && !isTestFinished);
 
   const activePart = parts.find((part) => `tab-${part.id}` === activeTab);
 
@@ -51,6 +58,43 @@ const WritingTestStep = () => {
         message="An error occurred while loading the test. Please try again later."
       />
     );
+
+  // Optional HTML mode: iframe essays → existing writing-answers API
+  if (isHtmlMode) {
+    if (!parts.length) {
+      return (
+        <ErrorMessage
+          title="HTML mode misconfigured"
+          message="Writing HTML mode requires Part 1 / Part 2 writing ids from the material response."
+        />
+      );
+    }
+
+    const handleHtmlSubmit = (texts: HtmlWritingPartsMap) => {
+      const payload = buildWritingHtmlPayload(
+        parts.map((p) => ({ id: p.id, writing_task: p.writing_task })),
+        texts
+      );
+      if (payload.length === 0) {
+        toastService.error("No writing answers found to submit.");
+        return;
+      }
+      writingMutation.mutate(payload);
+    };
+
+    return (
+      <HtmlModeExamView
+        skill="writing"
+        testType={TestType.WRITING}
+        materialType={String(get(query, "data.material.test_type", "Mock"))}
+        htmlFileUrl={get(query, "data.html_file")}
+        answerTime={typeof answer_time === "number" ? answer_time : null}
+        isSubmitting={writingMutation.isPending}
+        submitFailed={writingMutation.isError && !writingMutation.isPending}
+        onSubmitWriting={handleHtmlSubmit}
+      />
+    );
+  }
 
   if (query.data?.writing_parts.length === 0)
     return (

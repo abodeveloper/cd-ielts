@@ -1,5 +1,6 @@
 import { Tabs } from "@/components/ui/tabs";
 import ContentPanel from "@/features/exams/components/ContentPanel";
+import HtmlModeExamView from "@/features/exams/components/HtmlModeExamShell";
 import PartInfo from "@/features/exams/components/PartInfo";
 import TestHeader from "@/features/exams/components/TestHeader";
 import TestNavigation from "@/features/exams/components/TestNavigation";
@@ -7,9 +8,14 @@ import { usePreventPageLeave } from "@/features/exams/hooks/usePreventPageLeave"
 import { useReadingForm } from "@/features/exams/hooks/useReadingForm";
 import useTestLogic from "@/features/exams/hooks/useTestLogic";
 import { ReadingPart } from "@/features/exams/types";
+import {
+  buildReadingHtmlPayloadOrdered,
+  HtmlAnswerMap,
+} from "@/features/exams/utils/html-mode";
 import ErrorMessage from "@/shared/components/atoms/error-message/ErrorMessage";
 import LoadingSpinner from "@/shared/components/atoms/loading-spinner/LoadingSpinner";
 import { TestType } from "@/shared/enums/test-type.enum";
+import { toastService } from "@/lib/toastService";
 import { get } from "lodash";
 import { FormProvider } from "react-hook-form";
 import { useParams } from "react-router-dom";
@@ -24,6 +30,7 @@ const ReadingTestStep = ({ onNext }: StepProps) => {
 
   const parts: ReadingPart[] = get(query, "data.reading_parts", []);
   const answer_time = get(query, "data.answer_time", null);
+  const isHtmlMode = get(query, "data.is_html_mode") === true;
 
   const {
     timeLeft,
@@ -35,7 +42,7 @@ const ReadingTestStep = ({ onNext }: StepProps) => {
     handleNext,
     isTestFinished,
   } = useTestLogic<ReadingPart>(
-    answer_time,
+    isHtmlMode ? null : answer_time,
     parts,
     form.handleSubmit(onSubmit),
     true, // startTimer
@@ -43,7 +50,7 @@ const ReadingTestStep = ({ onNext }: StepProps) => {
   );
 
   // Prevent page leave when test is not finished
-  usePreventPageLeave(!isTestFinished);
+  usePreventPageLeave(!isHtmlMode && !isTestFinished);
 
   const activePart = parts.find((part) => `tab-${part.id}` === activeTab);
 
@@ -55,6 +62,49 @@ const ReadingTestStep = ({ onNext }: StepProps) => {
         message="An error occurred while loading the test. Please try again later."
       />
     );
+
+  // Optional HTML mode: iframe + existing reading-answers API (not /api/html-tests)
+  if (isHtmlMode) {
+    const stubPart = parts[0];
+    if (!stubPart?.id) {
+      return (
+        <ErrorMessage
+          title="HTML mode misconfigured"
+          message="Reading HTML mode requires a stub reading part id from the material response."
+        />
+      );
+    }
+
+    const fallbackQuestionNumbers = (stubPart.question_numbers || []).map(
+      (q) => q.question_number
+    );
+
+    const handleHtmlSubmit = (answers: HtmlAnswerMap) => {
+      const payload = buildReadingHtmlPayloadOrdered(
+        stubPart.id,
+        answers,
+        fallbackQuestionNumbers
+      );
+      if (payload.length === 0) {
+        toastService.error("No answers found to submit.");
+        return;
+      }
+      readingMutation.mutate(payload);
+    };
+
+    return (
+      <HtmlModeExamView
+        skill="reading"
+        testType={TestType.READING}
+        materialType={String(get(query, "data.material.test_type", "Mock"))}
+        htmlFileUrl={get(query, "data.html_file")}
+        answerTime={typeof answer_time === "number" ? answer_time : null}
+        isSubmitting={readingMutation.isPending}
+        submitFailed={readingMutation.isError && !readingMutation.isPending}
+        onSubmitReadingListening={handleHtmlSubmit}
+      />
+    );
+  }
 
   if (query.data?.reading_parts.length === 0)
     return (

@@ -1,5 +1,6 @@
 import { Tabs } from "@/components/ui/tabs";
 import ContentPanel from "@/features/exams/components/ContentPanel";
+import HtmlModeExamView from "@/features/exams/components/HtmlModeExamView";
 import PartInfo from "@/features/exams/components/PartInfo";
 import TestHeader from "@/features/exams/components/TestHeader";
 import TestNavigation from "@/features/exams/components/TestNavigation";
@@ -7,15 +8,22 @@ import { useListeningForm } from "@/features/exams/hooks/useListeningForm";
 import { usePreventPageLeave } from "@/features/exams/hooks/usePreventPageLeave";
 import useTestLogic from "@/features/exams/hooks/useTestLogic";
 import { ListeningPart } from "@/features/exams/types";
+import {
+  buildListeningHtmlPayloadOrdered,
+  HtmlAnswerMap,
+} from "@/features/exams/utils/html-mode";
+import { sortListeningParts } from "@/features/exams/utils/sortListeningParts";
+import { toastService } from "@/lib/toastService";
 import ErrorMessage from "@/shared/components/atoms/error-message/ErrorMessage";
 import LoadingSpinner from "@/shared/components/atoms/loading-spinner/LoadingSpinner";
+import { Role } from "@/shared/enums/role.enum";
 import { TestType } from "@/shared/enums/test-type.enum";
+import { useAuthStore } from "@/store/auth-store";
 import { get } from "lodash";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FormProvider } from "react-hook-form";
 import { useParams } from "react-router-dom";
 import TestSoundStep from "./TestSoundsStep";
-import { sortListeningParts } from "@/features/exams/utils/sortListeningParts";
 
 interface StepProps {
   onNext?: (data: any) => void;
@@ -39,6 +47,7 @@ const ListeningTestStep = ({ onNext }: StepProps) => {
     [listeningParts]
   );
   const answer_time = get(query, "data.answer_time", null);
+  const isHtmlMode = get(query, "data.is_html_mode") === true;
   const materialTestType = (get(query, "data.material.test_type", "Mock") || "Mock")
     .toString()
     .toLowerCase();
@@ -94,16 +103,16 @@ const ListeningTestStep = ({ onNext }: StepProps) => {
     handleNext,
     isTestFinished,
   } = useTestLogic<ListeningPart>(
-    answer_time,
+    isHtmlMode ? null : answer_time,
     parts,
     form.handleSubmit(onSubmit),
-    startTimer, // Audio tugagach taymerni boshlash
+    isHtmlMode ? false : startTimer, // Audio tugagach taymerni boshlash
     finish // Vaqt tugaganda keyingi testga o'tkazish uchun
   );
 
   // Enhanced page leave prevention with audio and timer checks
   usePreventPageLeave({
-    shouldBlock: !isTestFinished,
+    shouldBlock: !isHtmlMode && !isTestFinished,
     audioRef: activeAudioRef,
     timeLeft: timeLeft,
     isAudioPlaying: isAnyAudioPlaying,
@@ -112,6 +121,7 @@ const ListeningTestStep = ({ onNext }: StepProps) => {
 
   // Audio fayllarni oldindan yuklash
   useEffect(() => {
+    if (isHtmlMode) return;
     if (query.isSuccess && parts.length > 0 && !audioPreloaded) {
       let loadedCount = 0;
       const newAudioElements: HTMLAudioElement[] = [];
@@ -156,7 +166,7 @@ const ListeningTestStep = ({ onNext }: StepProps) => {
         };
       });
     }
-  }, [query.isSuccess, parts, audioPreloaded, volume]);
+  }, [query.isSuccess, parts, audioPreloaded, volume, isHtmlMode]);
 
   // TestSoundStep dan o'tish
   const handleContinue = () => {
@@ -343,7 +353,7 @@ const ListeningTestStep = ({ onNext }: StepProps) => {
 
   const activePart = parts.find((part) => `tab-${part.id}` === activeTab);
 
-  if (query.isLoading || !audioPreloaded)
+  if (query.isLoading)
     return <LoadingSpinner message="Loading test data and audio files..." />;
   if (query.isError)
     return (
@@ -352,6 +362,52 @@ const ListeningTestStep = ({ onNext }: StepProps) => {
         message="An error occurred while loading the test. Please try again later."
       />
     );
+
+  // Optional HTML mode: skip classic audio UI; submit via listening-answers API
+  if (isHtmlMode) {
+    const stubPart = parts[0];
+    if (!stubPart?.id) {
+      return (
+        <ErrorMessage
+          title="HTML mode misconfigured"
+          message="Listening HTML mode requires a stub listening part id from the material response."
+        />
+      );
+    }
+
+    const fallbackQuestionNumbers = (stubPart.question_numbers || []).map(
+      (q) => q.question_number
+    );
+
+    const handleHtmlSubmit = (answers: HtmlAnswerMap) => {
+      const payload = buildListeningHtmlPayloadOrdered(
+        stubPart.id,
+        answers,
+        fallbackQuestionNumbers
+      );
+      if (payload.length === 0) {
+        toastService.error("No answers found to submit.");
+        return;
+      }
+      listeningMutation.mutate(payload);
+    };
+
+    return (
+      <HtmlModeExamView
+        skill="listening"
+        testType={TestType.LISTENING}
+        materialType={String(get(query, "data.material.test_type", "Mock"))}
+        htmlFileUrl={get(query, "data.html_file")}
+        answerTime={typeof answer_time === "number" ? answer_time : null}
+        isSubmitting={listeningMutation.isPending}
+        submitFailed={listeningMutation.isError && !listeningMutation.isPending}
+        onSubmitReadingListening={handleHtmlSubmit}
+      />
+    );
+  }
+
+  if (!audioPreloaded)
+    return <LoadingSpinner message="Loading test data and audio files..." />;
 
   if (query.data?.listening_parts.length === 0)
     return (
