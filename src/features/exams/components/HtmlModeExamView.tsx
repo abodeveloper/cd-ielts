@@ -32,6 +32,9 @@ interface HtmlModeExamViewProps {
   onSubmitWriting?: (parts: HtmlWritingPartsMap) => void;
 }
 
+const clearTimeouts = (ids: number[]) =>
+  ids.forEach((id) => window.clearTimeout(id));
+
 const formatTime = (seconds: number) =>
   `${Math.floor(seconds / 60)
     .toString()
@@ -111,6 +114,8 @@ export default function HtmlModeExamView({
   const postedWritingRef = useRef<HtmlWritingPartsMap>({});
   const endTimeRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioPlayingRef = useRef(false);
+  const audioStartTimersRef = useRef<number[]>([]);
 
   const [html, setHtml] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -327,6 +332,46 @@ export default function HtmlModeExamView({
     return () => window.removeEventListener("message", onMessage);
   }, [collectAndSubmit]);
 
+  useEffect(() => {
+    if (skill !== "listening") return;
+
+    const onAudioState = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (
+        event.data?.source === "cd-html-test" &&
+        event.data.type === "audio-state" &&
+        event.data.playing === true
+      ) {
+        audioPlayingRef.current = true;
+        clearTimeouts(audioStartTimersRef.current);
+        audioStartTimersRef.current = [];
+      }
+    };
+
+    window.addEventListener("message", onAudioState);
+    return () => {
+      window.removeEventListener("message", onAudioState);
+      clearTimeouts(audioStartTimersRef.current);
+      audioStartTimersRef.current = [];
+    };
+  }, [skill]);
+
+  const handleIframeLoad = () => {
+    if (skill !== "listening") return;
+
+    clearTimeouts(audioStartTimersRef.current);
+    audioPlayingRef.current = false;
+    audioStartTimersRef.current = [300, 1200, 2500].map((delay) =>
+      window.setTimeout(() => {
+        if (audioPlayingRef.current) return;
+        iframeRef.current?.contentWindow?.postMessage(
+          { source: "cd-html-host", type: "start-audio" },
+          "*"
+        );
+      }, delay)
+    );
+  };
+
   if (isLoadingHtml) {
     return <LoadingSpinner message="Loading HTML test..." />;
   }
@@ -372,7 +417,9 @@ export default function HtmlModeExamView({
         ref={iframeRef}
         title={`${skill} HTML test`}
         sandbox="allow-scripts allow-forms allow-popups allow-same-origin"
+        allow="autoplay; fullscreen; encrypted-media"
         srcDoc={srcDocHtml}
+        onLoad={handleIframeLoad}
         style={{ width: "100%", minHeight: "100vh", border: 0, flex: 1 }}
       />
     </div>
