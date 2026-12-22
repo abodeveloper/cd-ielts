@@ -386,8 +386,8 @@ export default function HtmlModeExamView({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <div className="sticky top-0 z-50 bg-primary-foreground space-y-1">
+    <div className="h-screen flex flex-col bg-background">
+      <div className="shrink-0 z-50 bg-primary-foreground space-y-1">
         <TestHeader
           timeLeft={timeLeft}
           formatTime={formatTime}
@@ -398,11 +398,7 @@ export default function HtmlModeExamView({
               : "Mock"
           }
         />
-        <div className="flex items-center justify-between gap-3 px-4 py-2 border-b">
-          <p className="text-sm text-muted-foreground">
-            HTML mode — answers are submitted to the standard {skill} API when
-            you finish.
-          </p>
+        <div className="flex items-center justify-end gap-3 px-4 py-2 border-b">
           <Button
             type="button"
             onClick={() => void collectAndSubmit()}
@@ -420,7 +416,7 @@ export default function HtmlModeExamView({
         allow="autoplay; fullscreen; encrypted-media"
         srcDoc={srcDocHtml}
         onLoad={handleIframeLoad}
-        style={{ width: "100%", minHeight: "100vh", border: 0, flex: 1 }}
+        className="w-full flex-1 min-h-0 border-0"
       />
     </div>
   );
