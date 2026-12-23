@@ -479,3 +479,61 @@ export const withHtmlAnswerBridge = (rawHtml: string): string => {
   }
   return `${rawHtml}${HTML_ANSWER_COLLECT_BRIDGE}`;
 };
+
+/** Must run before the HTML's own scripts so every play()/pause() goes through the gate. */
+export const HTML_AUDIO_GATE_BRIDGE = `<script data-cd-audio-gate="1">
+(function () {
+  if (window.__cdAudioGate) return;
+  window.__cdAudioGate = true;
+  window.__cdAllowPlay = false;
+  window.__cdLockPause = false;
+  window.__cdActiveAudio = null;
+  window.__cdAudioList = [];
+
+  var proto = HTMLMediaElement.prototype;
+  var origPlay = proto.play;
+  var origPause = proto.pause;
+
+  function track(el) {
+    if (el && el.tagName === "AUDIO" && window.__cdAudioList.indexOf(el) === -1) {
+      window.__cdAudioList.push(el);
+    }
+  }
+
+  proto.play = function () {
+    track(this);
+    if (!window.__cdAllowPlay) return Promise.resolve();
+    if (this.tagName === "AUDIO") window.__cdActiveAudio = this;
+    return origPlay.apply(this, arguments);
+  };
+
+  proto.pause = function () {
+    if (window.__cdLockPause && this === window.__cdActiveAudio && !this.ended) return;
+    return origPause.apply(this, arguments);
+  };
+
+  document.addEventListener("play", function (event) {
+    var el = event.target;
+    if (!el || el.tagName !== "AUDIO") return;
+    track(el);
+    if (!window.__cdAllowPlay) {
+      origPause.call(el);
+      return;
+    }
+    window.__cdActiveAudio = el;
+  }, true);
+})();
+</script>`;
+
+export const withHtmlAudioGate = (rawHtml: string): string => {
+  if (rawHtml.includes('data-cd-audio-gate="1"')) return rawHtml;
+  const headOpen = /<head(\s[^>]*)?>/i;
+  if (headOpen.test(rawHtml)) {
+    return rawHtml.replace(headOpen, (tag) => `${tag}${HTML_AUDIO_GATE_BRIDGE}`);
+  }
+  const htmlOpen = /<html(\s[^>]*)?>/i;
+  if (htmlOpen.test(rawHtml)) {
+    return rawHtml.replace(htmlOpen, (tag) => `${tag}${HTML_AUDIO_GATE_BRIDGE}`);
+  }
+  return `${HTML_AUDIO_GATE_BRIDGE}${rawHtml}`;
+};

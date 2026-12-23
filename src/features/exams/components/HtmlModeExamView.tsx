@@ -10,11 +10,14 @@ import {
   scrapeHtmlAnswerMap,
   scrapeHtmlWritingParts,
   withHtmlAnswerBridge,
+  withHtmlAudioGate,
 } from "@/features/exams/utils/html-mode";
 import { toastService } from "@/lib/toastService";
 import ErrorMessage from "@/shared/components/atoms/error-message/ErrorMessage";
 import LoadingSpinner from "@/shared/components/atoms/loading-spinner/LoadingSpinner";
+import { Role } from "@/shared/enums/role.enum";
 import { TestType } from "@/shared/enums/test-type.enum";
+import { useAuthStore } from "@/store/auth-store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type HtmlModeSkill = "reading" | "listening" | "writing";
@@ -34,6 +37,30 @@ interface HtmlModeExamViewProps {
 
 const clearTimeouts = (ids: number[]) =>
   ids.forEach((id) => window.clearTimeout(id));
+
+type HtmlAudioGateWindow = Window & {
+  __cdAllowPlay?: boolean;
+  __cdLockPause?: boolean;
+  __cdActiveAudio?: HTMLAudioElement | null;
+  __cdAudioList?: HTMLAudioElement[];
+};
+
+const getHtmlAudioGate = (
+  iframe: HTMLIFrameElement | null
+): HtmlAudioGateWindow | null =>
+  (iframe?.contentWindow as HtmlAudioGateWindow | null | undefined) ?? null;
+
+const getHtmlAudios = (iframe: HTMLIFrameElement | null): HTMLAudioElement[] => {
+  try {
+    const list = [...(getHtmlAudioGate(iframe)?.__cdAudioList || [])];
+    iframe?.contentDocument?.querySelectorAll("audio").forEach((el) => {
+      if (!list.includes(el)) list.push(el);
+    });
+    return list;
+  } catch {
+    return [];
+  }
+};
 
 const formatTime = (seconds: number) =>
   `${Math.floor(seconds / 60)
@@ -116,6 +143,16 @@ export default function HtmlModeExamView({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioPlayingRef = useRef(false);
   const audioStartTimersRef = useRef<number[]>([]);
+  const isThematicListening =
+    skill === "listening" && String(materialType).toLowerCase() === "thematic";
+  const htmlAudioRef = useRef<HTMLAudioElement | null>(null);
+  const htmlAudioPollRef = useRef<number | null>(null);
+  const htmlVolumeRef = useRef<number | null>(null);
+  const [, setHtmlAudio] = useState<HTMLAudioElement | null>(null);
+  const [isPaused, setIsPaused] = useState(true);
+  const [userHasStarted, setUserHasStarted] = useState(false);
+  const [studentHasStarted, setStudentHasStarted] = useState(false);
+  const [isHtmlAudioPlaying, setIsHtmlAudioPlaying] = useState(false);
 
   const [html, setHtml] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -163,10 +200,11 @@ export default function HtmlModeExamView({
     };
   }, [htmlFileUrl]);
 
-  const srcDocHtml = useMemo(
-    () => (typeof html === "string" ? withHtmlAnswerBridge(html) : ""),
-    [html]
-  );
+  const srcDocHtml = useMemo(() => {
+    if (typeof html !== "string") return "";
+    const withBridge = withHtmlAnswerBridge(html);
+    return isThematicListening ? withHtmlAudioGate(withBridge) : withBridge;
+  }, [html, isThematicListening]);
 
   const unlockSubmit = () => {
     hasSubmittedRef.current = false;
@@ -356,8 +394,89 @@ export default function HtmlModeExamView({
     };
   }, [skill]);
 
+  useEffect(
+    () => () => {
+      if (htmlAudioPollRef.current !== null) {
+        window.clearInterval(htmlAudioPollRef.current);
+        htmlAudioPollRef.current = null;
+      }
+    },
+    []
+  );
+
+  const startHtmlAudioPoll = () => {
+    if (htmlAudioPollRef.current !== null) {
+      window.clearInterval(htmlAudioPollRef.current);
+    }
+    htmlAudioPollRef.current = window.setInterval(() => {
+      const iframe = iframeRef.current;
+      const audios = getHtmlAudios(iframe);
+      const volume = htmlVolumeRef.current;
+      if (volume !== null) {
+        audios.forEach((audio) => {
+          if (audio.volume !== volume) audio.volume = volume;
+        });
+      }
+      const active =
+        audios.find((audio) => !audio.paused && !audio.ended) ||
+        getHtmlAudioGate(iframe)?.__cdActiveAudio ||
+        audios[0] ||
+        null;
+      if (active !== htmlAudioRef.current) {
+        htmlAudioRef.current = active;
+        setHtmlAudio(active);
+      }
+      setIsHtmlAudioPlaying(
+        audios.some((audio) => !audio.paused && !audio.ended)
+      );
+    }, 300);
+  };
+
+  const handleHtmlVolumeChange = (value: number) => {
+    htmlVolumeRef.current = value;
+    getHtmlAudios(iframeRef.current).forEach((audio) => {
+      audio.volume = value;
+    });
+  };
+
+  const handleHtmlPauseToggle = () => {
+    const iframe = iframeRef.current;
+    const gate = getHtmlAudioGate(iframe);
+    const audio = htmlAudioRef.current || getHtmlAudios(iframe)[0] || null;
+    const { user } = useAuthStore.getState();
+
+    if (isPaused) {
+      if (gate) {
+        gate.__cdAllowPlay = true;
+        if (user?.role === Role.STUDENT) gate.__cdLockPause = true;
+      }
+      if (audio) {
+        audio.play().catch((error) => {
+          console.error("HTML audio play error:", error);
+        });
+      } else {
+        iframe?.contentWindow?.postMessage(
+          { source: "cd-html-host", type: "start-audio" },
+          "*"
+        );
+      }
+      setIsPaused(false);
+      setUserHasStarted(true);
+      if (user?.role === Role.STUDENT) {
+        setStudentHasStarted(true);
+      }
+    } else if (user?.role === Role.TEACHER || !studentHasStarted) {
+      audio?.pause();
+      setIsPaused(true);
+    }
+  };
+
   const handleIframeLoad = () => {
     if (skill !== "listening") return;
+    if (isThematicListening) {
+      startHtmlAudioPoll();
+      return;
+    }
 
     clearTimeouts(audioStartTimersRef.current);
     audioPlayingRef.current = false;
@@ -396,6 +515,21 @@ export default function HtmlModeExamView({
             String(materialType).toLowerCase() === "thematic"
               ? "Thematic"
               : "Mock"
+          }
+          audioRef={isThematicListening ? htmlAudioRef : undefined}
+          handleVolumeChange={
+            isThematicListening ? handleHtmlVolumeChange : undefined
+          }
+          handlePauseToggle={
+            isThematicListening ? handleHtmlPauseToggle : undefined
+          }
+          isPaused={isThematicListening ? isPaused : undefined}
+          studentHasStarted={
+            isThematicListening ? studentHasStarted : undefined
+          }
+          userHasStarted={isThematicListening ? userHasStarted : undefined}
+          isAudioPlaying={
+            isThematicListening ? isHtmlAudioPlaying : undefined
           }
         />
         <div className="flex items-center justify-end gap-3 px-4 py-2 border-b">
