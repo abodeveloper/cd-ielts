@@ -148,6 +148,8 @@ export default function HtmlModeExamView({
   const htmlAudioRef = useRef<HTMLAudioElement | null>(null);
   const htmlAudioPollRef = useRef<number | null>(null);
   const htmlVolumeRef = useRef<number | null>(null);
+  const userHasStartedRef = useRef(false);
+  const isPausedRef = useRef(true);
   const [, setHtmlAudio] = useState<HTMLAudioElement | null>(null);
   const [isPaused, setIsPaused] = useState(true);
   const [userHasStarted, setUserHasStarted] = useState(false);
@@ -417,6 +419,20 @@ export default function HtmlModeExamView({
           if (audio.volume !== volume) audio.volume = volume;
         });
       }
+      if (!userHasStartedRef.current || isPausedRef.current) {
+        audios.forEach((audio) => {
+          if (!audio.paused) audio.pause();
+        });
+        try {
+          const overlay = iframe?.contentDocument?.getElementById("audio-gate");
+          if (overlay) {
+            overlay.classList.remove("show");
+            overlay.style.setProperty("display", "none", "important");
+          }
+        } catch {
+          // ignore
+        }
+      }
       const active =
         audios.find((audio) => !audio.paused && !audio.ended) ||
         getHtmlAudioGate(iframe)?.__cdActiveAudio ||
@@ -448,25 +464,31 @@ export default function HtmlModeExamView({
     if (isPaused) {
       if (gate) {
         gate.__cdAllowPlay = true;
-        if (user?.role === Role.STUDENT) gate.__cdLockPause = true;
+        gate.__cdLockPause = user?.role === Role.STUDENT;
       }
+      iframe?.contentWindow?.postMessage(
+        { source: "cd-html-host", type: "start-audio" },
+        "*"
+      );
       if (audio) {
         audio.play().catch((error) => {
           console.error("HTML audio play error:", error);
         });
-      } else {
-        iframe?.contentWindow?.postMessage(
-          { source: "cd-html-host", type: "start-audio" },
-          "*"
-        );
       }
+      isPausedRef.current = false;
+      userHasStartedRef.current = true;
       setIsPaused(false);
       setUserHasStarted(true);
       if (user?.role === Role.STUDENT) {
         setStudentHasStarted(true);
       }
     } else if (user?.role === Role.TEACHER || !studentHasStarted) {
+      if (gate) {
+        gate.__cdAllowPlay = false;
+        gate.__cdLockPause = false;
+      }
       audio?.pause();
+      isPausedRef.current = true;
       setIsPaused(true);
     }
   };

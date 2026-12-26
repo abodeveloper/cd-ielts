@@ -502,7 +502,10 @@ export const HTML_AUDIO_GATE_BRIDGE = `<script data-cd-audio-gate="1">
 
   proto.play = function () {
     track(this);
-    if (!window.__cdAllowPlay) return Promise.resolve();
+    if (!window.__cdAllowPlay) {
+      try { origPause.call(this); } catch (e) {}
+      return Promise.resolve();
+    }
     if (this.tagName === "AUDIO") window.__cdActiveAudio = this;
     return origPlay.apply(this, arguments);
   };
